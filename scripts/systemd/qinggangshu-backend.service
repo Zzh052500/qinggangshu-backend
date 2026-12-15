@@ -1,0 +1,39 @@
+# 青杠树服务中台 —— systemd --user 单元（PC2，rootless podman 容器）
+# 安装：
+#   mkdir -p ~/.config/systemd/user
+#   cp scripts/systemd/qinggangshu-backend.service ~/.config/systemd/user/
+#   systemctl --user daemon-reload
+#   systemctl --user enable --now qinggangshu-backend.service
+#   loginctl enable-linger "$USER"    # 不登录也自启（需 sudo）
+# 查看：
+#   systemctl --user status qinggangshu-backend
+#   journalctl --user -u qinggangshu-backend -f
+#
+# 前提：
+#   - 镜像已构建：podman build -t localhost/qinggangshu-backend:latest .
+#   - 项目在 ~/qinggangshu-backend，有 .env（至少 DB_PATH=./data/qinggangshu.db）、data/ 目录
+#   - 容器内 WORKDIR=/app，data 挂到 /app/data（DB_PATH 默认 ./data/qinggangshu.db）
+# 说明：重启策略交给 systemd（Restart=on-failure / RestartSec=5），
+#       手动临时跑容器时才用 podman run --restart unless-stopped。
+
+[Unit]
+Description=Qinggangshu backend (FastAPI + SQLite on :8000)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+# 上次异常退出残留容器时先清掉（没有则忽略）
+ExecStartPre=-/usr/bin/podman rm -f qinggangshu-backend
+ExecStart=/usr/bin/podman run --rm --name qinggangshu-backend \
+    -p 8000:8000 \
+    -v %h/qinggangshu-backend/data:/app/data:Z \
+    --env-file %h/qinggangshu-backend/.env \
+    localhost/qinggangshu-backend:latest
+ExecStop=/usr/bin/podman stop -t 10 qinggangshu-backend
+Restart=on-failure
+RestartSec=5
+TimeoutStartSec=120
+
+[Install]
+WantedBy=default.target

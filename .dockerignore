@@ -1,0 +1,13 @@
+.venv
+.git
+.gitignore
+.env
+data/
+backups/
+maps/
+__pycache__/
+**/__pycache__/
+*.pyc
+*.pyo
+.pytest_cache
+.ruff_cache

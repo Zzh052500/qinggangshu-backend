@@ -1,7 +1,7 @@
 # 青杠树服务中台 — API 契约（给 ma / LinkSoul 联调）
 
-- 版本：v0.2（2026-12-15，新增 `POST /api/stats`、`POST /api/tickets` 请求体定义）
-- 对应代码：`app/api/sku.py`
+- 版本：v0.3（2026-12-15，P0 全部接口已实现；新增 `PATCH /api/admin/sku/{sku_id}` 契约）
+- 对应代码：`app/api/sku.py`、`app/api/tickets.py`、`app/api/stats.py`
 - 用途：ma 在 LinkSoul 配置自定义工具 `get_sku_price`，查询景区商户商品的价格与促销信息
 
 ## 1. 服务地址
@@ -10,7 +10,7 @@
 |---|---|
 | 本地联调 Base URL | `http://<本机局域网IP>:8000`（同公司 WiFi，不需要 cpolar） |
 | Swagger 文档 | `http://<IP>:8000/docs` |
-| 健康检查 | `GET /health` → `{"ok": true, "app": "Qinggangshu Backend"}` |
+| 健康检查 | `GET /health` → `{"ok": true, "app": "Qinggangshu Backend", "rss_mb": 77.7}` |
 | 鉴权 | 无 |
 
 启动方式（在 `qinggangshu-backend` 目录下）：
@@ -114,7 +114,7 @@ uv run uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 
 ## 6. POST /api/stats — 运营流水上报（P0）
 
-> 状态：契约草案（v0.2），待 ma 确认字段后按此实现。
+> 状态：已按本契约实现（v0.3，2026-12-15）；字段如有调整请告诉后端同步改。
 
 给 ma 的 Agent（及伴侣 H5）上报每轮交互/事件流水用。无鉴权，`Content-Type: application/json`。
 
@@ -156,7 +156,7 @@ uv run uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 
 ## 7. POST /api/tickets — 工单上报（P0）
 
-> 状态：契约草案（v0.2），待 ma 确认字段后按此实现。
+> 状态：已按本契约实现（v0.3，2026-12-15）；字段如有调整请告诉后端同步改。
 
 来源：ma 的 Agent（设备异常/语音报修/商品问题）、伴侣 H5 报修入口、人工值守补录。
 无鉴权，`Content-Type: application/json`。
@@ -231,6 +231,73 @@ uv run uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 
 知识库检索走智元独立 REST API（`POST /api/V1/open-portal/app/retriever/search/agent_kb`，按 `agent_code`、`query`），**不经过本中台**，也不写入本中台 SQLite。本中台的四张表只负责 POI 坐标镜像、SKU 价签、工单（Tickets）、运营流水（Stats）。
 
-## 8. 待补接口（P0，后续版本另行补充契约）
+## 8. PATCH /api/admin/sku/{sku_id} — SKU 热更新（P0，运营后台用）
 
-- `PATCH /api/admin/sku/{sku_id}`（SKU 热更新，运营后台用）
+> 状态：已按本契约实现（v0.3，2026-12-15）。
+
+局部更新某个 SKU 的价格、促销、库存、上下架等，**只传要改的字段**，没出现的字段保持原值。无鉴权（内网使用），`Content-Type: application/json`。
+
+- URL：`PATCH http://<IP>:8000/api/admin/sku/{sku_id}`
+- `sku_id`（path，必填）：要更新的商品编号；不存在返回 404（不做 upsert）
+
+### 请求体（全部字段可选，至少传一个）
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `merchant_id` | string | 商户编号，≤64，不能为 null |
+| `poi_id` | string \| null | 所属点位；**显式传 `null` 表示清空** |
+| `name` | string | 商品名称，≤128，不能为 null |
+| `category` | string | 分类，≤32，不能为 null |
+| `spec` | string | 规格，≤128，不能为 null |
+| `unit` | string | 单位，≤16，不能为 null |
+| `price_cents` | int | 原价（整数分），≥0，不能为 null |
+| `promo_price_cents` | int \| null | 促销价（整数分），≥0；**显式传 `null` 表示取消促销** |
+| `promo` | string | 促销说明，≤128，不能为 null |
+| `channel_url` | string | 线上渠道链接，≤512，不能为 null |
+| `stock_status` | string | 库存状态（如 `in_stock` / `out_of_stock`），≤32，不能为 null |
+| `available` | int | 是否可售：`0` / `1`，不能为 null |
+| `is_deleted` | int | 软删除：`0` / `1`；传 `1` 后 `GET /api/sku/{sku_id}` 将返回 404 |
+
+### 行为
+
+- 每次成功更新：`version += 1`，`updated_at` 置为当前 UTC 时间，并返回更新后的 SKU 完整对象。
+- 空请求体 `{}` → `422 {"detail": "没有需要更新的字段"}`。
+- 非可空字段显式传 `null` → `422 {"detail": "字段 <name> 不能为 null"}`。
+- `sku_id` 不存在 → `404 {"detail": "SKU HZXT-INC-999 not found"}`。
+
+### 响应 `200 OK`
+
+返回更新后的 SKU 完整对象（字段同第 3 节）。
+
+```bash
+# 改促销价
+curl -X PATCH http://127.0.0.1:8000/api/admin/sku/HZXT-INC-001 \
+  -H 'Content-Type: application/json' \
+  -d '{"promo_price_cents": 5880, "promo": "景区限时价"}'
+
+# 取消促销（清空促销价，promo 文案也一并改掉）
+curl -X PATCH http://127.0.0.1:8000/api/admin/sku/HZXT-INC-001 \
+  -H 'Content-Type: application/json' \
+  -d '{"promo_price_cents": null, "promo": ""}'
+
+# 下架 / 软删除
+curl -X PATCH http://127.0.0.1:8000/api/admin/sku/HZXT-INC-001 \
+  -H 'Content-Type: application/json' -d '{"available": 0}'
+curl -X PATCH http://127.0.0.1:8000/api/admin/sku/HZXT-INC-001 \
+  -H 'Content-Type: application/json' -d '{"is_deleted": 1}'
+```
+
+### 错误
+
+| 状态码 | 场景 |
+|---|---|
+| `404` | SKU 不存在 |
+| `422` | 请求体为空、字段类型/范围不合法、非可空字段传 null |
+
+## 9. 辅助接口
+
+### GET /api/tickets/{ticket_id}
+
+按 `ticket_id` 查询工单（字段同第 7 节 Ticket 完整对象），用于 H5 / 看板轮询 `webhook_status` 或查看工单详情。
+
+- 不存在：`404 {"detail": "Ticket t_xxx not found"}`
