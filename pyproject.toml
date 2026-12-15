@@ -1,0 +1,23 @@
+[project]
+name = "qinggangshu-backend"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [
+    { name = "Zzh052500", email = "1043039350@qq.com" }
+]
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.167.0",
+    "pydantic-settings>=2.16.4",
+    "requests>=2.34.2",
+    "sqlmodel>=0.0.50",
+    "uvicorn[standard]>=0.56.0",
+]
+
+[project.scripts]
+qinggangshu-backend = "qinggangshu_backend:main"
+
+[build-system]
+requires = ["uv_build>=0.13.10,<0.14.0"]
+build-backend = "uv_build"
