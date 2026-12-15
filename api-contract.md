@@ -1,6 +1,6 @@
 # 青杠树服务中台 — API 契约（给 ma / LinkSoul 联调）
 
-- 版本：v0.1（2026-12-15）
+- 版本：v0.2（2026-12-15，新增 `POST /api/stats`、`POST /api/tickets` 请求体定义）
 - 对应代码：`app/api/sku.py`
 - 用途：ma 在 LinkSoul 配置自定义工具 `get_sku_price`，查询景区商户商品的价格与促销信息
 
@@ -112,8 +112,125 @@ uv run uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 5. ma 用 `sku_id=HZXT-INC-001` 调试调通；服务端 uvicorn 日志出现 `200 OK`
 6. **验收标志：ma 回复「接口契约确认」**
 
-## 6. 待补接口（P0，后续版本另行补充契约）
+## 6. POST /api/stats — 运营流水上报（P0）
 
-- `POST /api/tickets`（工单上报，飞书 webhook 失败不阻塞）
-- `POST /api/stats`（运营流水）
-- `PATCH /api/admin/sku/{sku_id}`（SKU 热更新）
+> 状态：契约草案（v0.2），待 ma 确认字段后按此实现。
+
+给 ma 的 Agent（及伴侣 H5）上报每轮交互/事件流水用。无鉴权，`Content-Type: application/json`。
+
+### 请求体
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `session_id` | string | 是 | 会话 ID（同一次对话内保持一致），≤64 字符 |
+| `event_type` | string | 是 | 事件类型：`turn`（一轮对话结束）/ `interrupt`（被打断/接管）/ `tool_call`（调了工具或技能）/ `lead`（导览带路）/ `ticket`（产生工单）/ `error`（异常/兜底）/ `other` |
+| `modality` | string | 否 | 交互方式：`voice`（语音）/ `screen`（平板/屏）/ `manual`（人工） |
+| `topic` | string | 否 | 话题，自由文本，≤128 字符 |
+| `intent` | string | 否 | 意图，如 `price_query` / `directions` / `intro` / `ticket` / `chitchat` / `other` |
+| `poi_id` | string | 否 | 关联点位，如 `P_HUAZANG` |
+| `sku_id` | string | 否 | 关联商品，如 `HZXT-INC-001` |
+| `ticket_id` | string | 否 | 关联工单（event_type=ticket 时） |
+| `lead_result` | string | 否 | 导览结果：`success` / `failed` / `aborted`，非导览可空 |
+| `takeover` | int | 否 | 是否人工/遥控接管：0/1，默认 0 |
+| `is_offline` | int | 否 | 是否离线兜底回复：0/1，默认 0 |
+| `confidence` | float | 否 | 回答置信度 0~1（有则填） |
+| `latency_ms` | int | 否 | 本轮响应耗时（毫秒），≥0 |
+| `user_text_masked` | string | 否 | **脱敏后**的用户原话，≤500 字符（不要传手机号/姓名等隐私） |
+| `response_summary` | string | 否 | 回复摘要，≤500 字符 |
+
+### 响应
+
+- `201 Created`：`{"id": 1}`（`id` 为 Stats 自增主键）
+- `422`：字段校验失败（FastAPI 标准格式）
+
+### 调用时机建议（对应 Python Agent SDK 回调）
+
+| 时机 | 建议上报 |
+|---|---|
+| `on_llm_done()`（一轮结束） | `event_type="turn"`，带 `intent`、`latency_ms`、`confidence`、`user_text_masked`、`response_summary`、`is_offline` |
+| `on_interrupt()`（被打断） | `event_type="interrupt"`，`takeover=1` |
+| 调 `get_sku_price` / 下发技能（`on_skill`） | `event_type="tool_call"`，带 `sku_id` |
+| 导览带路结束 | `event_type="lead"`，`lead_result`、`poi_id` |
+| 产生工单 | `event_type="ticket"`，带 `ticket_id` |
+| 异常/兜底回复 | `event_type="error"`，`response_summary` 写兜底原因 |
+
+## 7. POST /api/tickets — 工单上报（P0）
+
+> 状态：契约草案（v0.2），待 ma 确认字段后按此实现。
+
+来源：ma 的 Agent（设备异常/语音报修/商品问题）、伴侣 H5 报修入口、人工值守补录。
+无鉴权，`Content-Type: application/json`。
+
+### 请求体
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `session_id` | string | 否 | 关联会话 ID |
+| `category` | string | 是 | `product`（商品/价格/缺货）/ `device`（机器人/屏幕/网络设备）/ `service`（服务/流程） |
+| `sub_category` | string | 否 | 细分类，自由文本，如 `price_error` / `out_of_stock` / `robot_offline` / `touch_screen` / `route_error` |
+| `source` | string | 否 | 来源：`agent`（默认）/ `h5` / `tablet` / `operator` |
+| `severity` | string | 否 | `low` / `medium`（默认）/ `high` / `critical` |
+| `summary` | string | 是 | 一句话摘要，≤200 字符 |
+| `detail` | string | 否 | 详情，≤2000 字符 |
+| `poi_id` | string | 否 | 关联点位 |
+| `sku_id` | string | 否 | 关联商品 |
+| `assignee` | string | 否 | 处理人，默认 `""`（未指派） |
+
+服务端生成的字段（请求里**不要**传）：`ticket_id`、`ticket_no`、`status`、`webhook_status`、`created_at`、`updated_at`、`closed_at`。
+
+### 响应 `201 Created`
+
+```json
+{
+  "ticket_id": "t_9f2c1a7b4e5d",
+  "ticket_no": "QGS-20261215-0001",
+  "session_id": "sess-abc123",
+  "category": "device",
+  "sub_category": "robot_offline",
+  "source": "agent",
+  "severity": "high",
+  "status": "open",
+  "summary": "机器人屏幕无响应",
+  "detail": "游客反馈触摸屏点击无反应，已重启一次",
+  "poi_id": "P_HUAZANG",
+  "sku_id": null,
+  "assignee": "",
+  "webhook_status": "pending",
+  "created_at": "2026-12-15T07:00:00+00:00",
+  "updated_at": "2026-12-15T07:00:00+00:00",
+  "closed_at": null
+}
+```
+
+字段说明：
+
+| 字段 | 说明 |
+|---|---|
+| `ticket_id` | 服务端生成的主键（`t_` + 12 位十六进制） |
+| `ticket_no` | 服务端生成的工单号：`QGS-YYYYMMDD-NNNN`（当日序号） |
+| `status` | 新建恒为 `open`；后续 `in_progress` / `closed` |
+| `webhook_status` | `pending`（响应返回时）→ 后台发飞书成功后 `sent` / 失败 `failed` / 未配置 webhook 为 `skipped` |
+
+### 飞书 Webhook 约定（重要）
+
+- **先 commit 写库，再发 Webhook**：接口不等待 Webhook 结果，立即返回 201；
+- 发送失败只记日志并更新 `webhook_status=failed`，**不阻塞、不回滚工单**；
+- 重试：429 / 5xx / 网络错误按指数退避重试（1s、2s、4s、8s、16s + 抖动，最多 5 次），尊重飞书单机器人 5 次/秒、100 次/分钟限频；
+- Webhook 地址在服务端 `.env` 的 `FEISHU_WEBHOOK` 配置，调用方不用传。
+
+### 调用时机建议
+
+| 场景 | 建议参数 |
+|---|---|
+| `on_robot_offline()` / 设备异常 | `category="device"`，`sub_category="robot_offline"`，`severity="high"`，`source="agent"` |
+| 游客反馈价格不符 / 缺货 | `category="product"`，`sub_category="price_error"` / `"out_of_stock"`，带 `sku_id`、`poi_id` |
+| 伴侣平板/H5 报修入口 | `category="device"` 或 `"service"`，`source="h5"` |
+| 技能下发失败 / 导览失败 | `category="service"`，`sub_category="route_error"`，带 `poi_id` |
+
+### 说明：与知识库的关系
+
+知识库检索走智元独立 REST API（`POST /api/V1/open-portal/app/retriever/search/agent_kb`，按 `agent_code`、`query`），**不经过本中台**，也不写入本中台 SQLite。本中台的四张表只负责 POI 坐标镜像、SKU 价签、工单（Tickets）、运营流水（Stats）。
+
+## 8. 待补接口（P0，后续版本另行补充契约）
+
+- `PATCH /api/admin/sku/{sku_id}`（SKU 热更新，运营后台用）
