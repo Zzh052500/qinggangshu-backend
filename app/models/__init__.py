@@ -66,6 +66,7 @@ class Ticket(SQLModel, table=True):
     poi_id: Optional[str] = None
     sku_id: Optional[str] = None
     assignee: str = ""
+    resolution: str = ""
     webhook_status: str = Field(default="pending", index=True)
     created_at: str = Field(default_factory=now_utc, index=True)
     updated_at: str = Field(default_factory=now_utc)

@@ -15,6 +15,7 @@ app = FastAPI(title=settings.app_name)
 app.include_router(sku.router)
 app.include_router(sku.admin_router)
 app.include_router(tickets.router)
+app.include_router(tickets.admin_router)
 app.include_router(stats.router)
 
 _PROCESS = psutil.Process(os.getpid())

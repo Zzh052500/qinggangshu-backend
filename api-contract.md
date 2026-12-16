@@ -1,6 +1,6 @@
 # 青杠树服务中台 — API 契约（给 ma / LinkSoul 联调）
 
-- 版本：v0.3（2026-12-15，P0 全部接口已实现；新增 `PATCH /api/admin/sku/{sku_id}` 契约）
+- 版本：v0.4（2026-12-16，问题受理与安全运行闭环：`create_ticket` 工具定义、工单列表/处置/重发、`safety` 事件）
 - 对应代码：`app/api/sku.py`、`app/api/tickets.py`、`app/api/stats.py`
 - 用途：ma 在 LinkSoul 配置自定义工具 `get_sku_price`，查询景区商户商品的价格与促销信息
 
@@ -123,7 +123,7 @@ uv run uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 | 字段 | 类型 | 必填 | 说明 |
 |---|---|---|---|
 | `session_id` | string | 是 | 会话 ID（同一次对话内保持一致），≤64 字符 |
-| `event_type` | string | 是 | 事件类型：`turn`（一轮对话结束）/ `interrupt`（被打断/接管）/ `tool_call`（调了工具或技能）/ `lead`（导览带路）/ `ticket`（产生工单）/ `error`（异常/兜底）/ `other` |
+| `event_type` | string | 是 | 事件类型：`turn`（一轮对话结束）/ `interrupt`（被打断/接管）/ `tool_call`（调了工具或技能）/ `lead`（导览带路）/ `ticket`（产生工单）/ `safety`（安全事件：人工接管/急停/故障提示，见第 13 节）/ `error`（异常/兜底）/ `other` |
 | `modality` | string | 否 | 交互方式：`voice`（语音）/ `screen`（平板/屏）/ `manual`（人工） |
 | `topic` | string | 否 | 话题，自由文本，≤128 字符 |
 | `intent` | string | 否 | 意图，如 `price_query` / `directions` / `intro` / `ticket` / `chitchat` / `other` |
@@ -152,6 +152,7 @@ uv run uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 | 调 `get_sku_price` / 下发技能（`on_skill`） | `event_type="tool_call"`，带 `sku_id` |
 | 导览带路结束 | `event_type="lead"`，`lead_result`、`poi_id` |
 | 产生工单 | `event_type="ticket"`，带 `ticket_id` |
+| 安全事件（人工接管 / 急停 / 故障提示） | `event_type="safety"`，`intent` 取 `takeover` / `estop` / `fault_alert`，`takeover=1` 表示人工接管（见第 13 节） |
 | 异常/兜底回复 | `event_type="error"`，`response_summary` 写兜底原因 |
 
 ## 7. POST /api/tickets — 工单上报（P0）
@@ -176,7 +177,7 @@ uv run uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 | `sku_id` | string | 否 | 关联商品 |
 | `assignee` | string | 否 | 处理人，默认 `""`（未指派） |
 
-服务端生成的字段（请求里**不要**传）：`ticket_id`、`ticket_no`、`status`、`webhook_status`、`created_at`、`updated_at`、`closed_at`。
+服务端生成的字段（请求里**不要**传）：`ticket_id`、`ticket_no`、`status`、`resolution`、`webhook_status`、`created_at`、`updated_at`、`closed_at`。
 
 ### 响应 `201 Created`
 
@@ -195,6 +196,7 @@ uv run uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
   "poi_id": "P_HUAZANG",
   "sku_id": null,
   "assignee": "",
+  "resolution": "",
   "webhook_status": "pending",
   "created_at": "2026-12-15T07:00:00+00:00",
   "updated_at": "2026-12-15T07:00:00+00:00",
@@ -301,3 +303,139 @@ curl -X PATCH http://127.0.0.1:8000/api/admin/sku/HZXT-INC-001 \
 按 `ticket_id` 查询工单（字段同第 7 节 Ticket 完整对象），用于 H5 / 看板轮询 `webhook_status` 或查看工单详情。
 
 - 不存在：`404 {"detail": "Ticket t_xxx not found"}`
+
+---
+
+## 10. LinkSoul 工具定义：`create_ticket`（问题受理）
+
+对应基础任务「问题受理与安全运行」：把游客反馈的商品 / 设备 / 服务问题登记成工单并转交工作人员。
+
+| 项 | 值 |
+|---|---|
+| 工具名 | `create_ticket` |
+| 描述（给 Agent 的说明） | 当游客反馈商品、设备或服务问题时，登记服务工单并转交景区工作人员。问题必须归入 product（商品）/ device（设备）/ service（服务）三类之一；summary 只写游客描述的事实，不要编造；成功后会返回工单号 ticket_no，请念给游客。 |
+| 方法 | `POST` |
+| URL | `http://<IP>:8000/api/tickets` |
+| 鉴权 | 无（内网） |
+| 建议超时 | 3 秒 |
+| 请求体字段 | `category`（必填）、`summary`（必填）、`session_id`、`sub_category`、`severity`、`detail`、`poi_id`、`sku_id`（字段约束见第 7 节） |
+
+### 分类口径（Agent 归类表）
+
+| 游客原话举例 | `category` | `sub_category` | `severity` | 附带字段 |
+|---|---|---|---|---|
+| 价签和商品对不上 / 价格不对 | `product` | `price_error` | `medium` | `sku_id` |
+| 想买的商品没货 / 买不到 | `product` | `out_of_stock` | `low` | `sku_id` |
+| 商品有质量问题 | `product` | `quality` | `medium` | `sku_id` |
+| 机器人没反应 / 死机 / 不动了 | `device` | `robot_offline` | `high` | `poi_id` |
+| 屏幕点不动 / 听不到声音 | `device` | `touch_screen` / `audio` | `high` | `poi_id` |
+| 带路走错 / 中途停下 | `service` | `route_error` | `medium` | `poi_id` |
+| 找不到工作人员 / 投诉服务 | `service` | `staff` | `medium` | — |
+| 其它 | 就近归类 | `other` | `medium` | — |
+
+### Agent 回答口径（防幻觉 + 人工协同）
+
+1. **先确认再登记**：调用前用一句话复述问题（"我帮您登记一下：触摸屏点了没反应，在游客中心，对吗？"），游客确认后再调 `create_ticket`。
+2. **成功**：念出返回的 `ticket_no`（如 `QGS-20261216-0001`），说明"工作人员会尽快处理，可以到游客中心咨询进度"；并上报 `POST /api/stats` `event_type="ticket"`、带 `ticket_id`。
+3. **超时 / 5xx / 网络失败**：确定性兜底——"工单没有登记成功，请到游客中心找工作人员，或拨打服务热线咨询"；**不得编造工单号**，不得说"已登记"。
+4. **游客要求人工 / 情绪激动**：不建工单或同时建 `service/staff` 工单，按第 13 节上报人工接管事件，并指引游客中心位置。
+5. 同一问题同一会话不重复建单；先按 `session_id` 查 `GET /api/tickets?session_id=...` 有 open 工单就复用。
+
+> 调通标志：ma 在 LinkSoul 用"屏幕点不动了"调试，uvicorn 日志出现 `POST /api/tickets 201`，飞书群收到工单消息。
+
+## 11. GET /api/tickets — 工单列表（看板 / 工作人员 / 进度查询）
+
+按创建时间倒序返回工单，支持组合筛选与分页。
+
+| 查询参数 | 类型 | 说明 |
+|---|---|---|
+| `status` | string | `open` / `in_progress` / `closed` |
+| `category` | string | `product` / `device` / `service` |
+| `severity` | string | `low` / `medium` / `high` / `critical` |
+| `source` | string | `agent` / `h5` / `tablet` / `operator` |
+| `webhook_status` | string | `pending` / `sent` / `failed` / `skipped`（值守查 `failed`） |
+| `ticket_no` | string | 工单号精确匹配（游客/工作人员凭单号查进度） |
+| `session_id` | string | 按会话筛选 |
+| `limit` | int | 默认 50，范围 1~200 |
+| `offset` | int | 默认 0 |
+
+响应 `200 OK`：
+
+```json
+{"total": 12, "items": [ /* Ticket 完整对象，字段同第 7 节 */ ]}
+```
+
+示例：`GET /api/tickets?status=open&limit=20`、`GET /api/tickets?ticket_no=QGS-20261216-0001`、`GET /api/tickets?webhook_status=failed`。
+
+## 12. PATCH /api/admin/tickets/{ticket_id} — 工作人员处置（转交 / 处理 / 关闭）
+
+局部更新，只传要改的字段。无鉴权（内网使用），`Content-Type: application/json`。
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `status` | string | `open`（待处理）/ `in_progress`（处理中）/ `closed`（已解决） |
+| `assignee` | string | 处理人，≤64，传 `""` 表示改回未指派 |
+| `resolution` | string | 处理结果说明，≤1000，如"已更换价签并复核" |
+
+### 行为
+
+- `status` 改为 `closed`：`closed_at` 自动记为当前 UTC 时间；从 `closed` 改回 `open`/`in_progress` 会清空 `closed_at`（重开）。
+- 每次成功更新：`updated_at` 刷新，返回更新后的 Ticket 完整对象。
+- 空请求体 `{}` → `422 {"detail": "没有需要更新的字段"}`；任意字段显式传 `null` → `422 {"detail": "字段 <name> 不能为 null"}`；工单不存在 → `404`。
+
+```bash
+# 转交并开始处理
+curl -X PATCH http://127.0.0.1:8000/api/admin/tickets/t_9f2c1a7b4e5d \
+  -H 'Content-Type: application/json' -d '{"assignee": "li", "status": "in_progress"}'
+
+# 处理完成：关闭并写服务结果
+curl -X PATCH http://127.0.0.1:8000/api/admin/tickets/t_9f2c1a7b4e5d \
+  -H 'Content-Type: application/json' \
+  -d '{"status": "closed", "resolution": "已重启触摸屏服务并复测正常"}'
+```
+
+### 重发飞书通知：POST /api/admin/tickets/{ticket_id}/webhook
+
+用于 `webhook_status=failed`（重试耗尽）或 `skipped`（当时未配置）的工单补发。
+
+- 未配置 `FEISHU_WEBHOOK` → `400 {"detail": "FEISHU_WEBHOOK 未配置，无法发送"}`
+- 工单不存在 → `404`；`webhook_status` 已是 `sent` → `409 {"detail": "该工单 Webhook 已发送成功，无需重发"}`
+- 成功受理 → `202`，返回工单（此时 `webhook_status="pending"`），后台发送；轮询 `GET /api/tickets/{ticket_id}` 看最终 `sent` / `failed`。
+
+## 13. 安全运行事件：人工接管 / 故障提示 / 安全停止
+
+机器人侧的急停、避障停止、rc 手柄/语音接管动作本身由 AimDK / 遥控端执行，**中台只负责记录事件与结果**，不控制机器人。事件统一走 `POST /api/stats`，`event_type="safety"`：
+
+| `intent` | 含义 | 其他建议字段 |
+|---|---|---|
+| `takeover` | 人工接管（游客要求人工 / 工作人员用 rc 手柄接管） | `takeover=1`，`modality`、`poi_id` |
+| `estop` | 急停 / 安全停止（按下急停、遇障停止） | `takeover=0`，`poi_id`，`response_summary` 写触发原因 |
+| `fault_alert` | 故障提示（机器人播报自身/设备异常提示） | `takeover=0`，`response_summary` 写故障现象 |
+| `obstacle_stop` | 导览途中遇障停止 | 可同时报 `event_type="lead"`、`lead_result="aborted"` |
+
+```bash
+curl -X POST http://127.0.0.1:8000/api/stats \
+  -H 'Content-Type: application/json' \
+  -d '{"session_id":"sess-abc123","event_type":"safety","modality":"voice","intent":"takeover","takeover":1,"poi_id":"P_HUAZANG","response_summary":"游客要求人工协助"}'
+```
+
+约定：
+
+- 安全事件是**流水日志**（进 Stats）；如果事件需要工作人员后续跟进（设备损坏、屏幕黑屏等），另建工单 `category="device"`、`severity="high"`/`"critical"`。
+- 语音打断（游客插话）仍按第 6 节报 `event_type="interrupt"`、`takeover=1`；用 rc 手柄/工作人员接管时建议再补一条 `safety/takeover`。
+- 需要保存"服务结果"的，一律落到对应工单的处置记录：`assignee` + `status="closed"` + `resolution` + `closed_at`。
+
+## 14. 问题受理与安全运行 — 验收演练脚本
+
+一键冒烟（先起服务）：`uv run python scripts/smoke_ticket_flow.py --base-url http://127.0.0.1:8000`
+
+| 步骤 | 操作 | 验收点 |
+|---|---|---|
+| 1 受理 | 游客语音说"这屏幕点了没反应" → Agent 确认后调 `create_ticket` | `POST /api/tickets 201`，返回 `ticket_no`；`GET /api/tickets?status=open` 可见 |
+| 2 转交 | 飞书群收到工单消息（`webhook_status=sent`）；值守/工作人员在列表看到并 `PATCH` 指派 `assignee`、`status=in_progress` | 飞书消息含工单号/类别/摘要；PATCH 200 |
+| 3 结果 | 处理完 `PATCH status=closed` + `resolution` | `closed_at` 非空；`GET /api/tickets?status=closed` 可见处理结果 |
+| 4 故障提示 | 模拟设备异常：Agent 调 `create_ticket`（`device/robot_offline/high`）+ 明确告游客"暂时无法服务，请到游客中心" | 不编造能力；工单入库 |
+| 5 安全停止 | 导览中按下急停/遇障停止 → 上报 `safety/estop`（及 `lead aborted`） | Stats 可查到安全事件；机器人物理停止 |
+| 6 人工接管 | 工作人员 rc 手柄接管 / 游客要求人工 → 上报 `safety/takeover`、`takeover=1` | Stats `takeover` 计数 +1 |
+| 7 断网兜底 | 断开外网仍能受理（本地 SQLite），`is_offline=1` 入流水；恢复后 `webhook_status=failed` 可重发 | `POST /api/admin/tickets/{id}/webhook` 202，轮询后 `sent` |
+| 8 日志 | uvicorn 日志含 `工单创建` / `工单更新` / `webhook 已发送/失败` 行 | 可追溯 |

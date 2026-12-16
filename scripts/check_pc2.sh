@@ -48,7 +48,7 @@ fi
 echo "[$TS] /health: $HEALTH"
 
 FAILED_SQL="SELECT COUNT(*) FROM tickets WHERE webhook_status='failed' AND created_at >= datetime('now','-1 day');"
-FAILED="$($SSH "$HOST" "sqlite3 /home/aitech/qinggangshu-backend/data/qinggangshu.db \"$FAILED_SQL\"" 2>/dev/null || echo "?")"
+FAILED="$($SSH "$HOST" "sqlite3 ~/qinggangshu-backend/data/qinggangshu.db \"$FAILED_SQL\"" 2>/dev/null || echo "?")"
 if [ "$FAILED" = "?" ]; then
   echo "[$TS] WARN: 查失败工单数出错（sqlite3 或路径）"
 elif [ "$FAILED" != "0" ]; then

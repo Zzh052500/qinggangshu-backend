@@ -9,7 +9,7 @@ from app.models import Stat
 
 router = APIRouter(prefix="/api", tags=["stats"])
 
-EventType = Literal["turn", "interrupt", "tool_call", "lead", "ticket", "error", "other"]
+EventType = Literal["turn", "interrupt", "tool_call", "lead", "ticket", "safety", "error", "other"]
 Modality = Literal["voice", "screen", "manual"]
 LeadResult = Literal["success", "failed", "aborted"]
 

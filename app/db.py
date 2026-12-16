@@ -23,6 +23,21 @@ def _set_sqlite_pragma(dbapi_connection, connection_record):
 def init_db():
     import app.models  # noqa
     SQLModel.metadata.create_all(engine)
+    _migrate()
+
+
+# create_all 不会给已存在的表加列，这里补轻量迁移（老库升级用）。
+_ADDED_COLUMNS = [
+    ("tickets", "resolution", "TEXT NOT NULL DEFAULT ''"),
+]
+
+
+def _migrate():
+    with engine.begin() as conn:
+        for table, column, ddl in _ADDED_COLUMNS:
+            cols = {row[1] for row in conn.exec_driver_sql(f"PRAGMA table_info({table})")}
+            if cols and column not in cols:
+                conn.exec_driver_sql(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}")
 
 
 def get_session():

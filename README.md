@@ -29,8 +29,11 @@ uv run uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 | GET | `/api/sku/{sku_id}` | 查 SKU 价签（给 Agent 工具 `get_sku_price`）；不存在/软删 404 |
 | PATCH | `/api/admin/sku/{sku_id}` | SKU 热更新（局部更新，`version+1`） |
 | POST | `/api/tickets` | 工单上报（201；后台发飞书 Webhook，不阻塞） |
+| GET | `/api/tickets` | 工单列表：按 status/category/severity/source/webhook_status/ticket_no/session_id 筛选 + `limit/offset` 分页 |
 | GET | `/api/tickets/{ticket_id}` | 查工单 |
-| POST | `/api/stats` | 运营流水上报（201，返回 `{"id": n}`） |
+| PATCH | `/api/admin/tickets/{ticket_id}` | 工单处置：转交 `assignee`、状态 `open/in_progress/closed`、处理结果 `resolution`（关闭自动写 `closed_at`） |
+| POST | `/api/admin/tickets/{ticket_id}/webhook` | 重发飞书通知（`failed/skipped` 工单补发，202 后台发送） |
+| POST | `/api/stats` | 运营流水上报（201，返回 `{"id": n}`）；`event_type=safety` 记录人工接管/急停/故障提示 |
 
 ## 脚本
 
@@ -38,6 +41,7 @@ uv run uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 |---|---|
 | `scripts/seed_sku.py` | 写入 seed SKU（幂等）：`HZXT-INC-001` 联调价签 + 华藏香堂 20 款香品（`HZXT-INC-002`~`021`，暂无报价，占位 `available=0` / `out_of_stock`） |
 | `scripts/stress_test.py` | 并发压测：`uv run python scripts/stress_test.py --base-url http://127.0.0.1:8000 --workers 50` |
+| `scripts/smoke_ticket_flow.py` | 问题受理与安全运行冒烟：建单→筛选→转交→关闭→处理结果→safety 事件→异常分支；`uv run python scripts/smoke_ticket_flow.py --base-url http://127.0.0.1:8000` |
 | `scripts/backup.sh` | 备份 SQLite（`.backup`）+ 拷 `maps/` + 校验 `integrity_check`/各表行数；`KEEP` 默认保留 14 份 |
 | `scripts/check_pc2.sh` | PC2 巡检：容器状态、`/health`、近 24h webhook 失败工单数；用法 `scripts/check_pc2.sh user@pc2-host` |
 
@@ -81,6 +85,7 @@ app/
   services/webhook.py  飞书 Webhook 发送（指数退避重试）与工单投递
 scripts/           seed_sku.py、backup.sh、check_pc2.sh、stress_test.py、systemd/
 docs/景区资料.md   景区资料结构化整理（景点/商户/路线/华藏香堂香品），供 POI/SKU/文案用
+docs/部署联调测试手册.md  本地联调 → PC2 部署 → 测试分层与现场注意事项
 Dockerfile/.dockerignore
 api-contract.md    给 ma / LinkSoul 的接口契约
 data/              SQLite 数据库文件（不入库）
@@ -93,4 +98,5 @@ backups/           备份输出（不入库）
 - 连接 PRAGMA：`journal_mode=WAL`、`synchronous=NORMAL`、`foreign_keys=ON`、`busy_timeout=5000`
 - 价格统一用整数分（`price_cents`），SKU 软删除（`is_deleted`）
 - `ticket_no` 形如 `QGS-YYYYMMDD-NNNN`（UTC 日期 + 当日序号），进程内加锁串行取号
+- 启动时 `init_db()` 会给老库补新增列（如 `tickets.resolution`），幂等
 - 报表/接口统计用索引：`tickets(created_at, category, status, webhook_status)`、`stats(session_id, event_type, created_at)`
