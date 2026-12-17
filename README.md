@@ -28,11 +28,11 @@ uv run uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 | GET | `/health` | 存活检查，带 `rss_mb` |
 | GET | `/api/sku/{sku_id}` | 查 SKU 价签（给 Agent 工具 `get_sku_price`）；不存在/软删 404 |
 | PATCH | `/api/admin/sku/{sku_id}` | SKU 热更新（局部更新，`version+1`） |
-| POST | `/api/tickets` | 工单上报（201；后台发飞书 Webhook，不阻塞） |
+| POST | `/api/tickets` | 工单上报（201；可选飞书 Webhook，默认不接 → `webhook_status=skipped`） |
 | GET | `/api/tickets` | 工单列表：按 status/category/severity/source/webhook_status/ticket_no/session_id 筛选 + `limit/offset` 分页 |
 | GET | `/api/tickets/{ticket_id}` | 查工单 |
 | PATCH | `/api/admin/tickets/{ticket_id}` | 工单处置：转交 `assignee`、状态 `open/in_progress/closed`、处理结果 `resolution`（关闭自动写 `closed_at`） |
-| POST | `/api/admin/tickets/{ticket_id}/webhook` | 重发飞书通知（`failed/skipped` 工单补发，202 后台发送） |
+| POST | `/api/admin/tickets/{ticket_id}/webhook` | 重发飞书通知（可选：启用飞书后对 `failed/skipped` 工单补发，202 后台发送） |
 | POST | `/api/stats` | 运营流水上报（201，返回 `{"id": n}`）；`event_type=safety` 记录人工接管/急停/故障提示 |
 
 ## 脚本
@@ -88,6 +88,7 @@ docs/景区资料.md   景区资料结构化整理（景点/商户/路线/华藏
 docs/部署联调测试手册.md  本地联调 → PC2 部署 → 测试分层与现场注意事项
 docs/现场确认清单.md  现场与景区/团队对齐「问题受理与安全运行」的 4 项确认 + 演示 8 步 + 记录表
 docs/Swagger操作手册.md  /docs 怎么用：各接口怎么填、常见 422/404 排查、清理测试数据
+docs/SKU清单.md  全部 23 个 SKU 一览（联调价签 + 华藏香堂 22 个香品商品）与查询/热更新方式
 Dockerfile/.dockerignore
 api-contract.md    给 ma / LinkSoul 的接口契约
 data/              SQLite 数据库文件（不入库）

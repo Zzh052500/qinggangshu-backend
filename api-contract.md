@@ -215,6 +215,8 @@ uv run uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 
 ### 飞书 Webhook 约定（重要）
 
+> 当前阶段（模拟演示）**默认不接飞书**：`.env` 的 `FEISHU_WEBHOOK` 留空即可，工单 `webhook_status=skipped`，通知以 `GET /api/tickets` 列表 / Swagger 展示为准；代码与重发接口均保留，现场需要时填地址即启用。以下约定在启用飞书时适用。
+
 - **先 commit 写库，再发 Webhook**：接口不等待 Webhook 结果，立即返回 201；
 - 发送失败只记日志并更新 `webhook_status=failed`，**不阻塞、不回滚工单**；
 - 重试：429 / 5xx / 网络错误按指数退避重试（1s、2s、4s、8s、16s + 抖动，最多 5 次），尊重飞书单机器人 5 次/秒、100 次/分钟限频；
@@ -341,7 +343,7 @@ curl -X PATCH http://127.0.0.1:8000/api/admin/sku/HZXT-INC-001 \
 4. **游客要求人工 / 情绪激动**：不建工单或同时建 `service/staff` 工单，按第 13 节上报人工接管事件，并指引游客中心位置。
 5. 同一问题同一会话不重复建单；先按 `session_id` 查 `GET /api/tickets?session_id=...` 有 open 工单就复用。
 
-> 调通标志：ma 在 LinkSoul 用"屏幕点不动了"调试，uvicorn 日志出现 `POST /api/tickets 201`，飞书群收到工单消息。
+> 调通标志：ma 在 LinkSoul 用"屏幕点不动了"调试，uvicorn 日志出现 `POST /api/tickets 201`，`GET /api/tickets?status=open` 能看到该工单。
 
 ## 11. GET /api/tickets — 工单列表（看板 / 工作人员 / 进度查询）
 
@@ -432,7 +434,7 @@ curl -X POST http://127.0.0.1:8000/api/stats \
 | 步骤 | 操作 | 验收点 |
 |---|---|---|
 | 1 受理 | 游客语音说"这屏幕点了没反应" → Agent 确认后调 `create_ticket` | `POST /api/tickets 201`，返回 `ticket_no`；`GET /api/tickets?status=open` 可见 |
-| 2 转交 | 飞书群收到工单消息（`webhook_status=sent`）；值守/工作人员在列表看到并 `PATCH` 指派 `assignee`、`status=in_progress` | 飞书消息含工单号/类别/摘要；PATCH 200 |
+| 2 转交 | 值守/工作人员在列表 `GET /api/tickets?status=open` 看到工单并 `PATCH` 指派 `assignee`、`status=in_progress` | 列表可见工单号/类别/摘要；PATCH 200 |
 | 3 结果 | 处理完 `PATCH status=closed` + `resolution` | `closed_at` 非空；`GET /api/tickets?status=closed` 可见处理结果 |
 | 4 故障提示 | 模拟设备异常：Agent 调 `create_ticket`（`device/robot_offline/high`）+ 明确告游客"暂时无法服务，请到游客中心" | 不编造能力；工单入库 |
 | 5 安全停止 | 导览中按下急停/遇障停止 → 上报 `safety/estop`（及 `lead aborted`） | Stats 可查到安全事件；机器人物理停止 |

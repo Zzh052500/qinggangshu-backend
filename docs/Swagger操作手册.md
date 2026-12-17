@@ -83,7 +83,7 @@ sqlite3 -header -column ~/qinggangshu-backend/data/qinggangshu.db \
 - 执行返回 `201`，响应里有：
   - `ticket_id`：`t_` 开头（接口用：查详情 / PATCH / 重发 webhook）
   - `ticket_no`：`QGS-YYYYMMDD-NNNN`（给游客念、给人看的工单号）
-  - `webhook_status`：`pending`（配了飞书）或 `skipped`（没配）
+  - `webhook_status`：默认不接飞书时为 `skipped`；若配置了 `FEISHU_WEBHOOK`，建单时为 `pending`，后台发送后变 `sent`/`failed`
 
 **字段取值必须用英文枚举：**
 
@@ -129,7 +129,9 @@ sqlite3 -header -column ~/qinggangshu-backend/data/qinggangshu.db \
 - 重开已关闭的单：`{"status": "open"}` 或 `{"status": "in_progress"}`，`closed_at` 自动清空。
 - 状态：`open` 待处理 / `in_progress` 处理中 / `closed` 已解决。
 
-## 6. 重发飞书通知（`POST /api/admin/tickets/{ticket_id}/webhook`）
+## 6. 重发飞书通知（`POST /api/admin/tickets/{ticket_id}/webhook`，可选）
+
+> 默认不接飞书（整体模拟演示，`.env` 的 `FEISHU_WEBHOOK` 留空 → 工单 `webhook_status=skipped`），这一节平时用不到；现场若启用飞书后需要补发再看。
 
 - 适合 `webhook_status=failed` 或 `skipped` 的工单补发；点开 → 试一试 → `ticket_id` 填 `t_...` → 执行。
 - 返回 `202`（此时 `webhook_status=pending`），后台发送后刷新详情看 `sent` / `failed`。

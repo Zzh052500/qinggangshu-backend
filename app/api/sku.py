@@ -58,7 +58,12 @@ _NON_NULLABLE = {
     "/{sku_id}",
     response_model=SKU,
     summary="SKU 热更新（改价/上下架/改名称）",
-    description="局部更新，只传要改的字段；成功后 `version+1`、`updated_at` 刷新，立即生效无需重启。空请求体或必填字段传 null 返回 422，SKU 不存在返回 404。",
+    description=(
+        "局部更新，只传要改的字段；成功后 `version+1`、`updated_at` 刷新，立即生效无需重启。"
+        "空请求体或必填字段传 null 返回 422，SKU 不存在返回 404。"
+        "⚠️ 注意：Swagger 默认请求体模板里的 `\"string\"` / `0` 会把没想改的字段一起覆盖成乱数据——"
+        "测试时请整段删除默认模板，只保留要改的字段（如 `{\"price_cents\": 12800, \"available\": 1}`）。"
+    ),
 )
 def patch_sku(sku_id: str, body: SkuPatch, session: Session = Depends(get_session)):
     """局部更新 SKU；空 body → 422「没有需要更新的字段」，不可空字段显式传 null → 422。"""
