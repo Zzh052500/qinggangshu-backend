@@ -39,7 +39,7 @@ uv run uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 
 | 脚本 | 用途 |
 |---|---|
-| `scripts/seed_sku.py` | 写入 seed SKU（幂等）：`HZXT-INC-001` 联调价签 + 华藏香堂 20 款香品（`HZXT-INC-002`~`021`，暂无报价，占位 `available=0` / `out_of_stock`） |
+| `scripts/seed_sku.py` | 写入 seed SKU（幂等）：`HZXT-INC-001` 联调价签 + 华藏香堂 22 个香品商品（`HZXT-INC-002`~`023`，含香魂四韵/朴真茗香礼盒装与单盒装各两个独立 SKU；暂无报价，占位 `available=0` / `out_of_stock`） |
 | `scripts/stress_test.py` | 并发压测：`uv run python scripts/stress_test.py --base-url http://127.0.0.1:8000 --workers 50` |
 | `scripts/smoke_ticket_flow.py` | 问题受理与安全运行冒烟：建单→筛选→转交→关闭→处理结果→safety 事件→异常分支；`uv run python scripts/smoke_ticket_flow.py --base-url http://127.0.0.1:8000` |
 | `scripts/backup.sh` | 备份 SQLite（`.backup`）+ 拷 `maps/` + 校验 `integrity_check`/各表行数；`KEEP` 默认保留 14 份 |
