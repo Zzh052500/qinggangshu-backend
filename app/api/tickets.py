@@ -17,8 +17,8 @@ from app.services.webhook import deliver_ticket_webhook
 
 logger = logging.getLogger("qinggangshu.tickets")
 
-router = APIRouter(prefix="/api", tags=["tickets"])
-admin_router = APIRouter(prefix="/api/admin/tickets", tags=["admin-tickets"])
+router = APIRouter(prefix="/api", tags=["工单（受理/查询）"])
+admin_router = APIRouter(prefix="/api/admin/tickets", tags=["工单管理（后台）"])
 
 _GEN_RETRIES = 5
 # 单进程内串行化「取号 + commit」，避免并发读同一最大序号撞号；
@@ -33,29 +33,37 @@ WebhookStatus = Literal["pending", "sent", "failed", "skipped"]
 
 
 class TicketIn(BaseModel):
-    session_id: Optional[str] = PField(default=None, max_length=64)
-    category: TicketCategory
-    sub_category: str = PField(default="", max_length=64)
+    """创建工单入参。"""
+
+    model_config = {"title": "工单创建入参"}
+
+    session_id: Optional[str] = PField(default=None, max_length=64, description="会话 ID")
+    category: TicketCategory = PField(description="类别：product 商品、device 设备、service 服务")
+    sub_category: str = PField(default="", max_length=64, description="子类：price_error / out_of_stock / quality / robot_offline / touch_screen / audio / route_error / staff / other")
     source: TicketSource = "agent"
     severity: TicketSeverity = "medium"
-    summary: str = PField(min_length=1, max_length=200)
-    detail: str = PField(default="", max_length=2000)
-    poi_id: Optional[str] = PField(default=None, max_length=64)
-    sku_id: Optional[str] = PField(default=None, max_length=64)
-    assignee: str = PField(default="", max_length=64)
+    summary: str = PField(min_length=1, max_length=200, description="现象摘要")
+    detail: str = PField(default="", max_length=2000, description="详细描述")
+    poi_id: Optional[str] = PField(default=None, max_length=64, description="点位 ID")
+    sku_id: Optional[str] = PField(default=None, max_length=64, description="商品 SKU ID（商品类工单）")
+    assignee: str = PField(default="", max_length=64, description="指派处理人，留空表示未指派")
 
 
 class TicketPatch(BaseModel):
-    """运营/工作人员更新工单：只传要改的字段。"""
+    """工单处置入参：只传要改的字段。"""
 
-    status: Optional[TicketStatus] = None
-    assignee: Optional[str] = PField(default=None, max_length=64)
-    resolution: Optional[str] = PField(default=None, max_length=1000)
+    model_config = {"title": "工单处置入参"}
+
+    status: Optional[TicketStatus] = PField(default=None, description="状态：open 待处理、in_progress 处理中、closed 已解决")
+    assignee: Optional[str] = PField(default=None, max_length=64, description="处理人；传空串表示改回未指派")
+    resolution: Optional[str] = PField(default=None, max_length=1000, description="处理结果说明（关单时填写）")
 
 
 class TicketListOut(BaseModel):
-    total: int
-    items: list[Ticket]
+    """工单列表响应。"""
+
+    total: int = PField(description="符合条件的工单总数")
+    items: list[Ticket] = PField(description="当前页的工单")
 
 
 def _next_ticket_no(session: Session, day: str) -> str:
@@ -70,7 +78,13 @@ def _next_ticket_no(session: Session, day: str) -> str:
     return f"{prefix}{seq:04d}"
 
 
-@router.post("/tickets", status_code=201, response_model=Ticket)
+@router.post(
+    "/tickets",
+    status_code=201,
+    response_model=Ticket,
+    summary="上报工单（建单）",
+    description="给 Agent 工具 `create_ticket` 使用。生成工单号 `QGS-YYYYMMDD-NNNN`；若配置了 `FEISHU_WEBHOOK`，后台异步发送飞书通知（失败不影响返回）。",
+)
 def create_ticket(
     body: TicketIn,
     background: BackgroundTasks,
@@ -130,7 +144,7 @@ def create_ticket(
     return ticket
 
 
-@router.get("/tickets", response_model=TicketListOut, tags=["tickets"])
+@router.get("/tickets", response_model=TicketListOut, summary="查询工单列表（筛选 + 分页）", description="按创建时间倒序返回，供看板、工作人员查询进度和值守检查 webhook 状态。")
 def list_tickets(
     status: Optional[TicketStatus] = None,
     category: Optional[TicketCategory] = None,
@@ -171,7 +185,7 @@ def list_tickets(
     return TicketListOut(total=total, items=list(items))
 
 
-@router.get("/tickets/{ticket_id}", response_model=Ticket, tags=["tickets"])
+@router.get("/tickets/{ticket_id}", response_model=Ticket, summary="查询单个工单", description="按 ticket_id 查询工单详情；不存在返回 404。")
 def get_ticket(ticket_id: str, session: Session = Depends(get_session)):
     ticket = session.get(Ticket, ticket_id)
     if ticket is None:
@@ -179,7 +193,12 @@ def get_ticket(ticket_id: str, session: Session = Depends(get_session)):
     return ticket
 
 
-@admin_router.patch("/{ticket_id}", response_model=Ticket)
+@admin_router.patch(
+    "/{ticket_id}",
+    response_model=Ticket,
+    summary="处置工单（转交 / 处理中 / 关闭 + 处理结果）",
+    description="局部更新，只传要改的字段。状态改为 `closed` 时自动写 `closed_at`，从 `closed` 改回其他状态会清空 `closed_at`。空请求体或字段传 null 返回 422。",
+)
 def update_ticket(ticket_id: str, body: TicketPatch, session: Session = Depends(get_session)):
     """工作人员处理工单：转交（assignee）、状态流转（open→in_progress→closed）、填写处理结果（resolution）。"""
     ticket = session.get(Ticket, ticket_id)
@@ -216,7 +235,13 @@ def update_ticket(ticket_id: str, body: TicketPatch, session: Session = Depends(
     return ticket
 
 
-@admin_router.post("/{ticket_id}/webhook", status_code=202, response_model=Ticket)
+@admin_router.post(
+    "/{ticket_id}/webhook",
+    status_code=202,
+    response_model=Ticket,
+    summary="重发工单飞书通知",
+    description="用于 `webhook_status=failed` / `skipped` 的工单补发。`FEISHU_WEBHOOK` 未配置返回 400；已发送成功（`sent`）返回 409。受理后返回 202，后台发送，可轮询 GET 看最终状态。",
+)
 def resend_ticket_webhook(
     ticket_id: str,
     background: BackgroundTasks,

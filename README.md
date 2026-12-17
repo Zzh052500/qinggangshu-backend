@@ -86,6 +86,8 @@ app/
 scripts/           seed_sku.py、backup.sh、check_pc2.sh、stress_test.py、systemd/
 docs/景区资料.md   景区资料结构化整理（景点/商户/路线/华藏香堂香品），供 POI/SKU/文案用
 docs/部署联调测试手册.md  本地联调 → PC2 部署 → 测试分层与现场注意事项
+docs/现场确认清单.md  现场与景区/团队对齐「问题受理与安全运行」的 4 项确认 + 演示 8 步 + 记录表
+docs/Swagger操作手册.md  /docs 怎么用：各接口怎么填、常见 422/404 排查、清理测试数据
 Dockerfile/.dockerignore
 api-contract.md    给 ma / LinkSoul 的接口契约
 data/              SQLite 数据库文件（不入库）
