@@ -124,26 +124,45 @@ uv run uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 
 ## 部署（PC2 ARM64 容器）
 
-详细步骤见 [docs/部署联调测试手册.md](docs/部署联调测试手册.md)。要点：
+详细步骤见 [docs/部署联调测试手册.md](docs/部署联调测试手册.md)。PC2 上首次部署按顺序：
 
 ```bash
-# 在 PC2（ARM64）的 ~/qinggangshu-backend 下构建，不要在 x86 开发机 build
+# 1) 拉代码（GitHub public，无需登录）；PC2 连不上 GitHub 时见手册 2.1.1（开发机 git bundle / tar 中转）
+git clone https://github.com/Zzh052500/qinggangshu-backend.git ~/qinggangshu-backend
+cd ~/qinggangshu-backend
+mkdir -p data
+cp .env.example .env            # 不接飞书：FEISHU_WEBHOOK 留空即可（webhook_status=skipped）
+
+# 2) 数据库二选一：
+#    A 带现有数据：开发机 scripts/backup.sh 出一致快照 → scp 到 PC2 的 ~/qinggangshu-backend/data/qinggangshu.db
+#    B 空库 + seed：第 3 步 build 完后执行（不 seed 的话 /api/sku/HZXT-INC-001 会 404）
+#      podman run --rm -v $PWD/data:/app/data:Z --env-file .env \
+#        localhost/qinggangshu-backend:latest python scripts/seed_sku.py
+
+# 3) 在 PC2（ARM64）构建，不要在 x86 开发机 build
 podman build -t localhost/qinggangshu-backend:latest .
 podman save localhost/qinggangshu-backend:latest -o qinggangshu-backend.tar   # 封板前离线留存
 
-# 临时验证容器
+# 4) 临时验证容器
 podman run -d --restart unless-stopped --name qinggangshu-backend \
   -p 8000:8000 -v $PWD/data:/app/data:Z --env-file .env localhost/qinggangshu-backend:latest
+curl http://127.0.0.1:8000/health
+podman exec qinggangshu-backend python scripts/smoke_ticket_flow.py --base-url http://127.0.0.1:8000
 
-# 切 systemd --user 常驻
+# 5) 切 systemd --user 常驻
 podman rm -f qinggangshu-backend
 mkdir -p ~/.config/systemd/user
 cp scripts/systemd/qinggangshu-backend.service ~/.config/systemd/user/
 systemctl --user daemon-reload && systemctl --user enable --now qinggangshu-backend.service
 loginctl enable-linger "$USER"   # 需 sudo；不登录也自启
+
+# 6) 后续更新（开发机 push 后，PC2 上执行；拉不到 GitHub 见手册 2.1.1）
+git pull && podman build -t localhost/qinggangshu-backend:latest . \
+  && systemctl --user restart qinggangshu-backend
 ```
 
-- 数据在宿主机 `~/qinggangshu-backend/data` 挂载进容器 `/app/data`，重建镜像不丢
+- 前提：PC2 已装 podman 和 sqlite3（`backup.sh`/巡检用），且能访问 github.com（clone）和 PyPI（`podman build` 联网装依赖）；不通时见手册 2.1.1
+- 数据在宿主机 `~/qinggangshu-backend/data` 挂载进容器 `/app/data`，重建镜像不丢；`.env` 和 `data/` 不入库，`git pull` 不会覆盖
 - 自愈验证：`podman kill qinggangshu-backend` → 约 5 秒后 `curl /health` 恢复
 - 同步数据：本机 `scripts/backup.sh` 出一致快照 → `scp` 到 PC2 `data/qinggangshu.db`
 
