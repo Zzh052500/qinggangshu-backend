@@ -168,6 +168,7 @@ docs/
   SKU清单.md            全部 23 个 SKU 一览与查询/热更新方式
   景区资料.md           景区资料结构化整理（景点/商户/路线/营业信息/华藏香堂香品）
   青杠树景区FAQ.xlsx    面向游客的 FAQ 问答表（89 条）
+  知识库_SKU商品FAQ.xlsx  给 LinkSoul 知识库上传的 SKU 对照 FAQ（Question/Answer，sku_id ↔ 商品名，价格走 get_sku_price）
 Dockerfile / .dockerignore / .env.example / pyproject.toml / uv.lock
 data/              SQLite 数据库文件（不入库）
 backups/           备份输出（不入库）
