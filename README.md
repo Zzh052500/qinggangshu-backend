@@ -166,6 +166,22 @@ git pull && podman build -t localhost/qinggangshu-backend:latest . \
 - 自愈验证：`podman kill qinggangshu-backend` → 约 5 秒后 `curl /health` 恢复
 - 同步数据：本机 `scripts/backup.sh` 出一致快照 → `scp` 到 PC2 `data/qinggangshu.db`
 
+### 部署后怎么访问（局域网其他机器）
+
+容器 `-p 8000:8000` 发布到 PC2 所有网卡，局域网内直接访问 `http://<PC2-IP>:8000`（PC2 上 `hostname -I` 查 IP）：
+
+```bash
+# 局域网其他机器（开发机 / PC3 / 同 WiFi 设备）上验证
+curl http://<PC2-IP>:8000/health                  # {"ok":true,...}
+curl http://<PC2-IP>:8000/api/sku/HZXT-INC-001    # price_cents=6800
+# 浏览器打开中文 Swagger（用 PC2 的 IP，不要用 127.0.0.1）
+http://<PC2-IP>:8000/docs
+```
+
+- 访问方与 PC2 同网段、WiFi 无 AP 隔离；**PC2 防火墙放行 8000**：`sudo ufw status`（active 时）→ `sudo ufw allow 8000/tcp`
+- LinkSoul 工具 `get_sku_price` / `create_ticket` 的 base URL 填 `http://<PC2-IP>:8000`（字段按 [api-contract.md](api-contract.md)）
+- ⚠️ 中台无登录鉴权，管理接口 `PATCH /api/admin/...` 也直接开放，只用于可信局域网，不要暴露公网
+
 ---
 
 ## 目录
