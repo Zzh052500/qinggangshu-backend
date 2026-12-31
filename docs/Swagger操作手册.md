@@ -3,6 +3,13 @@
 `http://127.0.0.1:8000/docs` 是可点击执行的接口说明书（Swagger UI）：页面上每个接口都能直接调，**操作真实写入 SQLite**（`data/qinggangshu.db`）。
 接口字段完整定义见 [api-contract.md](../api-contract.md)。
 
+> **访问地址（2026-12-31 PC2 已部署，systemd 常驻）**
+> - **PC2 上（现场用这个）**：`http://192.168.10.103:8000/docs` —— PC2 在机器人局域网里的 IP，浏览器操作必须用 PC2 的 IP，不要用 127.0.0.1。
+> - 本机开发：`http://127.0.0.1:8000/docs`
+> - 机器人**上电后服务自动启动**（systemd --user + `Linger=yes`），不用登录 PC2 手动起，等约 1 分钟再访问；**必须和 PC2 在同一网段**才能打开。
+> - 若 `192.168.10.103` 打不开：ssh 进 PC2 跑 `hostname -I` 看当前 IP（可能是 DHCP 变了），`systemctl --user status qinggangshu-backend` 看服务是否 active。
+> - 根路径 `/` 没有页面，返回 `{"detail":"Not Found"}`（404）**是正常的**；`/health` 返回 `{"ok":true,"app":"Qinggangshu Backend","rss_mb":...}` 也是正常的（JSON 就是它的返回值）；可点击操作的界面在 `/docs`。
+
 ---
 
 ## 0. 页面结构怎么读
