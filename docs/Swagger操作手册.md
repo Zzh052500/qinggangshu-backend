@@ -218,3 +218,67 @@ sqlite3 ~/qinggangshu-backend/data/qinggangshu.db \
 ```
 
 （SKU 改价测试用 `PATCH` 改回去即可。）
+
+---
+
+## 10. LinkSoul 工具定义（给 ma 配 Agent 用，摘自 api-contract.md）
+
+机器人 Agent（LinkSoul）通过下面两个自定义工具调用中台；在 Swagger 上手自测时用同一套参数。
+服务地址统一用 PC2：`http://192.168.10.103:8000`。
+
+### 10.1 `get_sku_price`（查商品价格）
+
+| 项 | 值 |
+|---|---|
+| 工具名 | `get_sku_price` |
+| 描述（给 Agent 的说明） | 按 SKU 编号查询景区商户商品的价格、促销、库存状态。回答价格类问题前必须调用；查不到时不要编造价格。 |
+| 方法 | `GET` |
+| URL | `http://192.168.10.103:8000/api/sku/{sku_id}` |
+| 参数 | `sku_id`（path，字符串，必填），例如 `HZXT-INC-001` |
+| 鉴权 | 无 |
+| 建议超时 | 3 秒 |
+
+响应字段/示例见本文第 1 节和 `api-contract.md` 第 3 节。
+
+**Agent 回答口径（防幻觉）：**
+
+- 价格一律按 `price_cents / 100` 元换算，保留两位小数（`6800 → 68.00 元`）；
+- `available == 1` 且 `promo_price_cents` 非空 → 先报促销价，再说明原价与 `promo` 文案；否则只报原价；
+- `available == 0` 或 `stock_status != "in_stock"` → 说明该商品当前暂不可售；
+- 404 → 确定性拒答：说明没有查到该商品的价格，建议到店咨询；**不得猜测或沿用别的商品价格**；
+- 超时 / 接口异常 → 确定性兜底话术，不得编造。
+
+### 10.2 `create_ticket`（问题受理，建工单）
+
+| 项 | 值 |
+|---|---|
+| 工具名 | `create_ticket` |
+| 描述（给 Agent 的说明） | 当游客反馈商品、设备或服务问题时，登记服务工单并转交景区工作人员。问题必须归入 product（商品）/ device（设备）/ service（服务）三类之一；summary 只写游客描述的事实，不要编造；成功后会返回工单号 ticket_no，请念给游客。 |
+| 方法 | `POST` |
+| URL | `http://192.168.10.103:8000/api/tickets` |
+| 鉴权 | 无（内网） |
+| 建议超时 | 3 秒 |
+| 请求体字段 | `category`（必填）、`summary`（必填）、`session_id`、`sub_category`、`severity`、`detail`、`poi_id`、`sku_id`（字段约束见本文第 3 节 / `api-contract.md` 第 7 节） |
+
+**分类口径（Agent 归类表）：**
+
+| 游客原话举例 | `category` | `sub_category` | `severity` | 附带字段 |
+|---|---|---|---|---|
+| 价签和商品对不上 / 价格不对 | `product` | `price_error` | `medium` | `sku_id` |
+| 想买的商品没货 / 买不到 | `product` | `out_of_stock` | `low` | `sku_id` |
+| 商品有质量问题 | `product` | `quality` | `medium` | `sku_id` |
+| 机器人没反应 / 死机 / 不动了 | `device` | `robot_offline` | `high` | `poi_id` |
+| 屏幕点不动 / 听不到声音 | `device` | `touch_screen` / `audio` | `high` | `poi_id` |
+| 带路走错 / 中途停下 | `service` | `route_error` | `medium` | `poi_id` |
+| 找不到工作人员 / 投诉服务 | `service` | `staff` | `medium` | — |
+| 其它 | 就近归类 | `other` | `medium` | — |
+
+**Agent 回答口径（防幻觉 + 人工协同）：**
+
+1. **先确认再登记**：调用前用一句话复述问题（"我帮您登记一下：触摸屏点了没反应，在游客中心，对吗？"），游客确认后再调 `create_ticket`。
+2. **成功**：念出返回的 `ticket_no`（如 `QGS-20261216-0001`），说明"工作人员会尽快处理，可以到游客中心咨询进度"；并上报 `POST /api/stats` `event_type="ticket"`、带 `ticket_id`。
+3. **超时 / 5xx / 网络失败**：确定性兜底——"工单没有登记成功，请到游客中心找工作人员，或拨打服务热线 15982805451"；**不得编造工单号**，不得说"已登记"。
+4. **游客要求人工 / 情绪激动**：不建工单或同时建 `service/staff` 工单，按 `api-contract.md` 第 13 节上报人工接管事件，并指引游客中心位置。
+5. 同一问题同一会话不重复建单；先按 `session_id` 查 `GET /api/tickets?session_id=...` 有 open 工单就复用。
+
+> 现场验证：让 ma 在 LinkSoul 用"屏幕点不动了"调试 → 服务端日志出现 `POST /api/tickets 201`，`GET /api/tickets?status=open` 能看到该工单。
